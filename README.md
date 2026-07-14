@@ -17,3 +17,13 @@ cd backend
 npm install
 npm start
 ```
+
+## Key Features
+- Owner & Staff role-based login
+- Fast tax invoice generation and billing
+- Inventory and product management
+- Sales reports and analytics
+
+## Tech Stack
+- **Frontend:** React, Vite, Tailwind CSS
+- **Backend:** Node.js, Express.js
