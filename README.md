@@ -27,3 +27,7 @@ npm start
 ## Tech Stack
 - **Frontend:** React, Vite, Tailwind CSS
 - **Backend:** Node.js, Express.js
+
+## Project Structure
+- `frontend/` — React UI for billing, owner dashboard, and staff portal
+- `backend/` — Express REST API and database handlers
