@@ -31,3 +31,6 @@ npm start
 ## Project Structure
 - `frontend/` — React UI for billing, owner dashboard, and staff portal
 - `backend/` — Express REST API and database handlers
+
+## Author
+- **Athul Krishna R** — [GitHub](https://github.com/Athul3588krishna)
