@@ -1,10 +1,32 @@
 {
-  "name": "pos-system",
+  "name": "pos-billing-system",
   "version": "1.0.0",
   "private": true,
+  "description": "Generic Desktop POS Billing System",
+  "main": "electron/main.js",
   "scripts": {
-    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "install:all": "npm install && npm --prefix frontend install",
     "build": "npm --prefix frontend run build",
-    "start": "npm --prefix backend start"
+    "electron:start": "npm --prefix frontend run build && electron .",
+    "electron:dev": "concurrently \"npm --prefix frontend run dev\" \"wait-on http://localhost:5173 && set VITE_DEV_SERVER_URL=http://localhost:5173&& electron .\"",
+    "electron:build": "npm --prefix frontend run build && electron-builder"
+  },
+  "build": {
+    "appId": "com.posbilling.desktop",
+    "productName": "POS Billing System",
+    "files": [
+      "electron/**/*",
+      "frontend/dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    }
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "wait-on": "^9.5.1"
   }
 }
