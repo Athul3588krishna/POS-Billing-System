@@ -1,4 +1,4 @@
-#root {
+﻿#root {
   min-height: 100vh;
 }
 
@@ -42,7 +42,7 @@
   background: #fff;
   padding: 48px 40px;
   border-radius: 20px;
-  box-shadow: 0 8px 40px rgba(192, 0, 38, 0.1);
+  box-shadow: 0 8px 40px rgba(37, 99, 235, 0.1);
   text-align: center;
   max-width: 380px;
   width: 100%;
@@ -56,14 +56,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #fff0f2;
-  color: #c00026;
+  background: #eff6ff;
+  color: #2563eb;
   font-size: 28px;
   font-weight: 800;
 }
 
 .unauthorized-card h2 {
-  color: #c00026;
+  color: #2563eb;
   margin-bottom: 10px;
   font-size: 22px;
 }
@@ -76,7 +76,7 @@
 }
 
 .unauthorized-card button {
-  background: linear-gradient(135deg, #edb9c7, #e0a3b5);
+  background: linear-gradient(135deg, #93c5fd, #2563eb);
   color: #fff;
   border: none;
   padding: 12px 32px;
