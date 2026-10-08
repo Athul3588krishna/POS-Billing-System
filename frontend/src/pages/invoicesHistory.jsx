@@ -1,14 +1,22 @@
 import React, { useState, useMemo } from "react";
-import { Eye, Printer, Search, ShieldAlert, X } from "lucide-react";
+import { Eye, Printer, Search, ShieldAlert, X, Download } from "lucide-react";
 import Sidebar from "../components/sidebar";
+import PrintableInvoice from "../components/PrintableInvoice";
+import { readSession } from "../api/client";
+import { useSettings } from "../context/SettingsContext";
+import { exportToCsv, formatMoney } from "../utils/reports";
 import "./invoicesHistory.css";
-import "./dashboard.css"; // Reuse existing table and layout classes
+import "./dashboard.css";
 
 const EMPTY_ROWS = 13;
 
 const InvoicesHistory = ({ invoices = [], onRefresh, api }) => {
-  const userRole = localStorage.getItem("userRole");
+  const { settings } = useSettings();
+  const session = readSession();
+  const userRole = session?.user?.role || localStorage.getItem("userRole");
   const isOwner = userRole === "owner";
+  const taxLabel = settings?.taxLabel || "VAT";
+  const currency = settings?.currencySymbol || settings?.currencyCode || "AED";
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -92,12 +100,37 @@ const InvoicesHistory = ({ invoices = [], onRefresh, api }) => {
             <h2 className="page-title">Invoice Registry</h2>
             <p className="page-subtitle">Search, view, reprint, or void invoices</p>
           </div>
+          <button
+            className="btn-secondary"
+            disabled={filteredInvoices.length === 0}
+            onClick={() =>
+              exportToCsv(
+                `invoices-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["Invoice No", "Date", "Customer", "Contact", "Tax ID", "Subtotal", taxLabel, "Discount", "Grand Total", "Payment", "Status"],
+                filteredInvoices.map((inv) => [
+                  inv.invoiceNumber,
+                  inv.date ? new Date(inv.date).toISOString().split("T")[0] : "",
+                  inv.customer?.name || "Walk-in",
+                  inv.customer?.contact || "",
+                  inv.customer?.trn || "",
+                  Number(inv.subtotal || 0).toFixed(2),
+                  Number(inv.vatTotal || 0).toFixed(2),
+                  Number(inv.discount || 0).toFixed(2),
+                  Number(inv.grandTotal || 0).toFixed(2),
+                  inv.paymentMethod || "",
+                  inv.status || "Active"
+                ])
+              )
+            }
+          >
+            <Download size={15} /> Export CSV
+          </button>
         </div>
 
         {message && !selectedInvoice && (
           <div style={{
             background: message.includes("success") ? "#e6f6ec" : "#fdf0f2",
-            color: message.includes("success") ? "#2a7d4f" : "#c00026",
+            color: message.includes("success") ? "#2a7d4f" : "#2563eb",
             padding: "12px 16px",
             borderRadius: "8px",
             fontWeight: "600",
@@ -181,14 +214,16 @@ const InvoicesHistory = ({ invoices = [], onRefresh, api }) => {
               <tbody>
                 {filteredInvoices.map((invoice) => (
                   <tr key={invoice._id} style={{ opacity: invoice.status === "Voided" ? 0.6 : 1 }}>
-                    <td style={{ fontWeight: 600, color: "#c00026" }}>{invoice.invoiceNumber}</td>
+                    <td style={{ fontWeight: 600, color: "#2563eb" }}>{invoice.invoiceNumber}</td>
                     <td>{invoice.date ? new Date(invoice.date).toLocaleDateString("en-AE") : "—"}</td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{invoice.customer?.name || "Cash Customer"}</div>
-                      <div style={{ fontSize: "11px", color: "#666" }}>TRN: {invoice.customer?.trn || "N/A"}</div>
+                      <div style={{ fontWeight: 600 }}>{invoice.customer?.name || "Walk-in Customer"}</div>
+                      {invoice.customer?.trn && (
+                        <div style={{ fontSize: "11px", color: "#666" }}>Tax ID: {invoice.customer.trn}</div>
+                      )}
                     </td>
                     <td>{invoice.customer?.location || "—"}</td>
-                    <td style={{ fontWeight: 700 }}>AED {(invoice.grandTotal || 0).toFixed(2)}</td>
+                    <td style={{ fontWeight: 700 }}>{formatMoney(invoice.grandTotal || 0, settings)}</td>
                     <td>
                       <span style={{
                         background: "#f0f4ff",
@@ -255,7 +290,7 @@ const InvoicesHistory = ({ invoices = [], onRefresh, api }) => {
             <div className="modal-body">
               {message && (
                 <div style={{
-                  color: message.includes("success") ? "#2a7d4f" : "#c00026",
+                  color: message.includes("success") ? "#2a7d4f" : "#2563eb",
                   fontSize: 13,
                   fontWeight: 600,
                   marginBottom: "15px",
@@ -268,166 +303,8 @@ const InvoicesHistory = ({ invoices = [], onRefresh, api }) => {
               )}
 
               {/* ── PRINTABLE A4 (Rendered inside the modal) ── */}
-              <div className="printable-invoice" style={{ position: "relative", border: "1px solid #ddd", margin: "0 auto", boxShadow: "none" }}>
-                
-                {/* Visual watermark for voided invoice */}
-                {selectedInvoice.status === "Voided" && (
-                  <div style={{
-                    position: "absolute",
-                    top: "40%",
-                    left: "50%",
-                    transform: "translate(-50%, -50%) rotate(-30deg)",
-                    color: "rgba(192, 0, 38, 0.15)",
-                    fontSize: "80px",
-                    fontWeight: "900",
-                    border: "12px solid rgba(192, 0, 38, 0.15)",
-                    padding: "10px 40px",
-                    borderRadius: "20px",
-                    letterSpacing: "8px",
-                    zIndex: 10,
-                    pointerEvents: "none"
-                  }}>
-                    VOIDED
-                  </div>
-                )}
-
-                <div className="brand-strip">
-                  {["Canon","RICOH","KYOCERa","Panasonic","SHARP","KONICA MINOLTA","TOSHIBA","HP","DEVELOP","brother"].map((b,i)=>(
-                    <span key={i}>{b}</span>
-                  ))}
-                </div>
-                <div className="inv-body">
-                  <div className="inv-header">
-                    <div className="inv-logo-block">
-                      <img src="/logo.png" alt="logo" className="inv-logo"/>
-                      <div className="logo-sub"><div>PHOTOCOPIER MAINT</div><div>&amp; STATIONERY EST.</div></div>
-                    </div>
-                    <div className="inv-company-info">
-                      <div className="company-arabic-name">إيـمـاج اوفـيـس سـيـلـوشـن لاصلاح الالات ومعدات النسخ والقرطاسية</div>
-                      <div className="company-details-line">تلفون: ٧٩٣-٣٢٥١-٠٥٠ - ٤٣١-٧٤٣٢-٠٥٠ - فاكس: ٣٩٧-٧٢١٣-٠٣ - ص.ب: ٨٥٢٠٧ - الصناعية - العين</div>
-                      <div className="company-details-line">Tel.: 050-3251793 - 050-7432431 · Fax: 03-7213397 · P.O.Box: 85207 - Industrial Area - Al Ain - U.A.E.</div>
-                      <div className="company-details-line">e - m a i l :&nbsp;imagealain@gmail.com</div>
-                    </div>
-                  </div>
-                  <div className="inv-title-row">
-                    <span className="inv-title-arabic">فاتورة ضريبية</span>
-                    <span className="inv-title-eng">TAX INVOICE</span>
-                  </div>
-                  <div className="trn-row">
-                    <div className="trn-left">TRN: 100335760300003</div>
-                    <div className="trn-right">
-                      <span className="trn-label">Customer TRN:</span>
-                      <div className="trn-boxes">
-                        {Array.from({length:15}).map((_,i)=>(
-                          <div className="trn-box" key={i}>{selectedInvoice.customer?.trn?.[i]||""}</div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <table className="info-table">
-                    <tbody>
-                      <tr>
-                        <td className="info-cell" style={{width:"50%"}}>Inv. No. : <strong>{selectedInvoice.invoiceNumber}</strong></td>
-                        <td className="info-cell">Date: <strong>{selectedInvoice.date ? new Date(selectedInvoice.date).toISOString().split("T")[0] : ""}</strong></td>
-                      </tr>
-                      <tr><td className="info-cell" colSpan={2}>Customer Name: <strong>{selectedInvoice.customer?.name}</strong></td></tr>
-                      <tr>
-                        <td className="info-cell">Area/Location: <strong>{selectedInvoice.customer?.location}</strong></td>
-                        <td className="info-cell">Contact No: <strong>{selectedInvoice.customer?.contact}</strong></td>
-                      </tr>
-                      <tr>
-                        <td className="info-cell">Brand Name: <strong>{selectedInvoice.details?.brandName || "—"}</strong></td>
-                        <td className="info-cell">Model: <strong>{selectedInvoice.details?.model || "—"}</strong></td>
-                        <td className="info-cell">Total Cntr: <strong>{selectedInvoice.details?.totalCntr || "—"}</strong></td>
-                      </tr>
-                      <tr><td className="info-cell" colSpan={2}>Contract: <strong>{selectedInvoice.details?.contract || "—"}</strong></td></tr>
-                    </tbody>
-                  </table>
-                  <table className="ref-table">
-                    <tbody>
-                      <tr>
-                        <td className="ref-cell">D.N No: <strong>{selectedInvoice.details?.dnNo || "—"}</strong></td>
-                        <td className="ref-cell">S.R No: <strong>{selectedInvoice.details?.srNo || "—"}</strong></td>
-                        <td className="ref-cell">L.P.O No: <strong>{selectedInvoice.details?.lpoNo || "—"}</strong></td>
-                      </tr>
-                      <tr>
-                        <td className="ref-cell">Date: <strong>{selectedInvoice.details?.dnDate || "—"}</strong></td>
-                        <td className="ref-cell">Date: <strong>{selectedInvoice.details?.srDate || "—"}</strong></td>
-                        <td className="ref-cell">Date: <strong>{selectedInvoice.details?.lpoDate || "—"}</strong></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <table className="items-table">
-                    <thead>
-                      <tr className="items-header">
-                        <th className="col-no"><div>الرقم</div><div>No.</div></th>
-                        <th className="col-particulars"><div>التفاصيل</div><div>Particulars</div></th>
-                        <th className="col-qty"><div>العدد</div><div>Qty.</div></th>
-                        <th className="col-rate"><div>سعر الوحدة</div><div>Rate</div></th>
-                        <th className="col-vat"><div>الضريبة</div><div>VAT</div></th>
-                        <th className="col-total"><div>المبلغ الاجمالي</div><div>Total Amount</div></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedInvoice.items?.map((p,i)=>(
-                        <tr key={p._id || i} className={i%2===1?"row-pink":""}>
-                          <td className="col-no">{i+1}</td>
-                          <td className="col-particulars text-left">
-                            {p.name}
-                            {p.serialNumber && <span style={{ fontSize: "10px", color: "#666", display: "block" }}>S/N: {p.serialNumber}</span>}
-                            {p.warrantyMonths > 0 && <span style={{ fontSize: "10px", color: "#666", display: "block" }}>Warranty: {p.warrantyMonths} Months</span>}
-                          </td>
-                          <td className="col-qty">{p.qty}</td>
-                          <td className="col-rate">{p.rate ? Number(p.rate).toFixed(2) : "0.00"}</td>
-                          <td className="col-vat">{p.vat ? Number(p.vat).toFixed(2) : "0.00"}</td>
-                          <td className="col-total">{p.total ? Number(p.total).toFixed(2) : "0.00"}</td>
-                        </tr>
-                      ))}
-                      {Array.from({length:Math.max(0,EMPTY_ROWS-(selectedInvoice.items?.length || 0))}).map((_,i)=>(
-                        <tr key={`e-${i}`} className={((selectedInvoice.items?.length || 0)+i)%2===1?"row-pink empty-row":"empty-row"}>
-                          <td/><td/><td/><td/><td/><td/>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <table className="footer-table">
-                    <tbody>
-                      <tr>
-                        <td className="footer-left" rowSpan={4}><div className="note-line">Note: {selectedInvoice.details?.note || "N/A"}</div></td>
-                        <td className="footer-label">Without VAT</td>
-                        <td className="footer-value">{(selectedInvoice.subtotal || 0).toFixed(2)}</td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label footer-pink">VAT</td>
-                        <td className="footer-value footer-pink">{(selectedInvoice.vatTotal || 0).toFixed(2)}</td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label">Discount</td>
-                        <td className="footer-value">
-                          {selectedInvoice.discountType === "percentage" 
-                            ? `${selectedInvoice.discount}% (AED ${((selectedInvoice.subtotal || 0) * (selectedInvoice.discount / 100)).toFixed(2)})`
-                            : `AED ${(selectedInvoice.discount || 0).toFixed(2)}`
-                          }
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label footer-pink">G. total</td>
-                        <td className="footer-value footer-pink"><strong>{(selectedInvoice.grandTotal || 0).toFixed(2)}</strong></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <div className="payment-row">
-                    <span className="payment-desc-label">Payment Description</span>
-                    <span className="payment-opt">Cash: <span className="checkbox-box">{selectedInvoice.paymentMethod === "Cash" || selectedInvoice.paymentMethod === "Cash/Cheque" ? "✓" : ""}</span></span>
-                    <span className="payment-opt">Cheque: <span className="checkbox-box">{selectedInvoice.paymentMethod === "Cheque" || selectedInvoice.paymentMethod === "Cash/Cheque" ? "✓" : ""}</span></span>
-                    <span className="payment-opt">Card: <span className="checkbox-box">{selectedInvoice.paymentMethod === "Card" ? "✓" : ""}</span></span>
-                    <span className="payment-opt">Bank Transfer: <span className="checkbox-box">{selectedInvoice.paymentMethod === "Bank Transfer" ? "✓" : ""}</span></span>
-                  </div>
-                  <div className="signature-row">
-                    <span>Customer Signature: ___________________________</span>
-                    <span>For Image Office Solutions</span>
-                  </div>
-                </div>
+              <div style={{ border: "1px solid #ddd", margin: "0 auto", boxShadow: "none" }}>
+                <PrintableInvoice invoice={selectedInvoice} settings={settings} />
               </div>
             </div>
 

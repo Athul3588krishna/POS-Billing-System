@@ -1,4 +1,4 @@
-/* Invoice History Page Styling */
+﻿/* Invoice History Page Styling */
 
 .invoices-page-container {
   display: flex;
@@ -51,7 +51,7 @@
 }
 
 .filter-input:focus {
-  border-color: #c00026;
+  border-color: #2563eb;
 }
 
 .status-badge {
@@ -70,7 +70,7 @@
 
 .status-badge.voided {
   background-color: #ffeef0;
-  color: #c00026;
+  color: #2563eb;
 }
 
 /* Modal Styling */
@@ -149,7 +149,7 @@
 }
 
 .btn-void {
-  background-color: #c00026;
+  background-color: #dc2626;
   color: white;
   border: none;
   padding: 5px 10px;
@@ -164,7 +164,7 @@
 }
 
 .btn-void:hover:not(:disabled) {
-  background-color: #9a001e;
+  background-color: #b91c1c;
 }
 
 .btn-void:disabled {
