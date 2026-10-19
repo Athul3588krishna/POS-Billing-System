@@ -1,18 +1,23 @@
-import React, { useMemo, useState } from "react";
-import { Plus, Printer, Save, Trash2, RotateCcw, X } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { Plus, Printer, Save, Trash2, RotateCcw, X, ScanBarcode } from "lucide-react";
 import Sidebar from "../components/sidebar";
+import PrintableInvoice from "../components/PrintableInvoice";
+import { useSettings } from "../context/SettingsContext";
+import { formatMoney } from "../utils/reports";
 import "./dashboard.css";
 
-const EMPTY_ROWS = 13;
-
-const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invoices = [] }) => {
+const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, invoices = [] }) => {
+  const { settings } = useSettings();
+  const currency = settings?.currencySymbol || settings?.currencyCode || "AED";
+  const taxLabel = settings?.taxLabel || "VAT";
+  const defaultTaxRate = Number(settings?.defaultTaxRate ?? 5);
   const [invoiceDetails, setInvoiceDetails] = useState({
     invNo: "", date: new Date().toISOString().split("T")[0],
     customerName: "", location: "", contactNo: "",
     brandName: "", model: "", totalCntr: "", contract: "",
     customerTrn: "", dnNo: "", dnDate: "", srNo: "", srDate: "",
     lpoNo: "", lpoDate: "", note: "",
-    paymentCash: false, paymentCheque: false, paymentCard: false, paymentBankTransfer: false,
+    paymentMethod: "Cash",
     discount: "", discountType: "flat" // "flat" or "percentage"
   });
 
@@ -22,21 +27,27 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [savedInvoice, setSavedInvoice] = useState(null);
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [barcodeInput, setBarcodeInput] = useState("");
+  const [cashReceived, setCashReceived] = useState("");
+  const barcodeRef = useRef(null);
 
-  // Compile list of unique past customers to support autocompletion
+  // Compile list of unique past customers (keyed by phone if present, else name) to support autocompletion
   const uniqueCustomers = useMemo(() => {
     const customerMap = new Map();
     invoices.forEach((inv) => {
-      if (inv.customer?.name) {
-        const nameKey = inv.customer.name.trim().toLowerCase();
-        if (!customerMap.has(nameKey)) {
-          customerMap.set(nameKey, {
-            name: inv.customer.name,
-            location: inv.customer.location || "",
-            contact: inv.customer.contact || "",
-            trn: inv.customer.trn || ""
-          });
-        }
+      const name = (inv.customer?.name || "").trim();
+      const contact = (inv.customer?.contact || "").trim();
+      if (!name && !contact) return;
+
+      const key = contact ? `phone:${contact.replace(/[\s-]/g, "").toLowerCase()}` : `name:${name.toLowerCase()}`;
+      if (!customerMap.has(key)) {
+        customerMap.set(key, {
+          name,
+          location: inv.customer?.location || "",
+          contact,
+          trn: inv.customer?.trn || ""
+        });
       }
     });
     return Array.from(customerMap.values());
@@ -55,10 +66,10 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
   }, [uniqueCustomers, invoiceDetails.customerName]);
 
   const contactSuggestions = useMemo(() => {
-    const query = invoiceDetails.contactNo.trim().toLowerCase();
+    const query = invoiceDetails.contactNo.trim().replace(/[\s-]/g, "").toLowerCase();
     if (!query) return [];
     return uniqueCustomers.filter((c) =>
-      c.contact && c.contact.toLowerCase().includes(query)
+      c.contact && c.contact.replace(/[\s-]/g, "").toLowerCase().includes(query)
     );
   }, [uniqueCustomers, invoiceDetails.contactNo]);
 
@@ -130,9 +141,13 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
 
   const handleCustomerContactChange = (e) => {
     const contactValue = e.target.value;
-    const matchedCustomer = uniqueCustomers.find(
-      (c) => c.contact && c.contact.trim() === contactValue.trim()
-    );
+    setShowContactSuggestions(true);
+    const normalizedInput = contactValue.trim().replace(/[\s-]/g, "");
+    const matchedCustomer = normalizedInput
+      ? uniqueCustomers.find(
+          (c) => c.contact && c.contact.trim().replace(/[\s-]/g, "") === normalizedInput
+        )
+      : null;
 
     setInvoiceDetails((prev) => {
       const nextDetails = { ...prev, contactNo: contactValue };
@@ -220,14 +235,7 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
     if (products.length > 1) setProducts(products.filter((p) => p.id !== id));
   };
 
-  const getPaymentMethod = () => {
-    const methods = [];
-    if (invoiceDetails.paymentCash) methods.push("Cash");
-    if (invoiceDetails.paymentCheque) methods.push("Cheque");
-    if (invoiceDetails.paymentCard) methods.push("Card");
-    if (invoiceDetails.paymentBankTransfer) methods.push("Bank Transfer");
-    return methods.join("/") || "Cash";
-  };
+  const getPaymentMethod = () => invoiceDetails.paymentMethod || "Cash";
 
   const resetForm = () => {
     setInvoiceDetails({
@@ -236,13 +244,81 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
       brandName: "", model: "", totalCntr: "", contract: "",
       customerTrn: "", dnNo: "", dnDate: "", srNo: "", srDate: "",
       lpoNo: "", lpoDate: "", note: "",
-      paymentCash: false, paymentCheque: false, paymentCard: false, paymentBankTransfer: false,
+      paymentMethod: "Cash",
       discount: "", discountType: "flat"
     });
     setProducts([
       { id: Date.now(), productId: "", name: "", quantity: "", price: "", vat: 0, total: 0, vatApplicable: true, vatRate: 5, stock: 0 },
     ]);
+    setBarcodeInput("");
+    setCashReceived("");
     setMessage("");
+  };
+
+  const handleBarcodeScan = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const code = barcodeInput.trim().toLowerCase();
+    if (!code) return;
+
+    const matched =
+      productsCatalog.find((p) => p.sku && p.sku.trim().toLowerCase() === code) ||
+      productsCatalog.find((p) => p.name.trim().toLowerCase() === code);
+
+    if (!matched) {
+      setMessage(`No product found for barcode/SKU: "${barcodeInput.trim()}"`);
+      setBarcodeInput("");
+      return;
+    }
+
+    if ((matched.stock || 0) <= 0) {
+      setMessage(`Out of stock: ${matched.name}`);
+      setBarcodeInput("");
+      return;
+    }
+
+    const rateVal = matched.vatApplicable !== false ? (typeof matched.vat === "number" ? matched.vat : 5) : 0;
+    const price = Number(matched.price) || 0;
+
+    setProducts((prev) => {
+      const existingIdx = prev.findIndex((row) => row.productId === matched._id);
+      if (existingIdx !== -1) {
+        const currentRow = prev[existingIdx];
+        const nextQty = (Number(currentRow.quantity) || 0) + 1;
+        if (nextQty > (matched.stock || 0)) {
+          setMessage(`Insufficient stock for ${matched.name} (Available: ${matched.stock})`);
+          return prev;
+        }
+        const total = nextQty * price;
+        const vat = total * (rateVal / 100);
+        return prev.map((row, idx) =>
+          idx === existingIdx ? { ...row, quantity: nextQty, total, vat } : row
+        );
+      }
+
+      const emptyIdx = prev.findIndex((row) => !row.productId && !row.name);
+      const newRow = {
+        id: emptyIdx !== -1 ? prev[emptyIdx].id : Date.now(),
+        productId: matched._id,
+        name: matched.name,
+        quantity: 1,
+        price,
+        stock: matched.stock || 0,
+        vatApplicable: matched.vatApplicable !== false,
+        vatRate: typeof matched.vat === "number" ? matched.vat : 5,
+        total: price,
+        vat: price * (rateVal / 100)
+      };
+
+      if (emptyIdx !== -1) {
+        return prev.map((row, idx) => (idx === emptyIdx ? newRow : row));
+      }
+      return [...prev, newRow];
+    });
+
+    setMessage("");
+    setBarcodeInput("");
+    barcodeRef.current?.focus();
   };
 
   const saveInvoice = async () => {
@@ -316,7 +392,6 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
       }));
       setSavedInvoice(savedInvoice);
       setMessage(`Saved ${savedInvoice.invoiceNumber}`);
-      await onRefresh?.();
     } catch (err) {
       setMessage(err.message || "Could not save invoice.");
     } finally {
@@ -338,8 +413,8 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
             <button className="btn-secondary" onClick={resetForm}>
               <RotateCcw size={15}/> Reset Form
             </button>
-            <button className="btn-primary" onClick={() => window.print()}>
-              <Printer size={15}/> Print Invoice
+            <button className="btn-primary" onClick={() => setShowPreviewModal(true)}>
+              <Printer size={15}/> Print Preview
             </button>
           </div>
         </div>
@@ -355,8 +430,8 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
             <input type="date" name="date" value={invoiceDetails.date} onChange={handleInputChange}/>
           </div>
           <div className="form-group">
-            <label>Customer TRN</label>
-            <input name="customerTrn" value={invoiceDetails.customerTrn} onChange={handleInputChange} placeholder="Customer TRN"/>
+            <label>Customer Tax ID</label>
+            <input name="customerTrn" value={invoiceDetails.customerTrn} onChange={handleInputChange} placeholder="Optional Tax ID"/>
           </div>
           <div className="form-group span-3">
             <label>Customer Name</label>
@@ -401,52 +476,82 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
               {showContactSuggestions && contactSuggestions.length > 0 && (
                 <ul className="suggestions-dropdown">
                   {contactSuggestions.map((c, idx) => (
-                    <li key={idx} onMouseDown={() => selectCustomer(c)}>
-                      <strong>{c.contact}</strong>
-                      <span className="suggestion-label">Name: {c.name || "N/A"} | Location: {c.location || "N/A"}</span>
+                    <li key={idx} onMouseDown={(e) => { e.preventDefault(); selectCustomer(c); }}>
+                      <strong>{c.contact}</strong> — {c.name || "Walk-in"}
+                      <span className="suggestion-label">
+                        Location: {c.location || "N/A"} | Tax ID: {c.trn || "N/A"}
+                      </span>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
           </div>
-          <div className="form-group">
-            <label>Brand Name</label>
-            <input name="brandName" value={invoiceDetails.brandName} onChange={handleInputChange} placeholder="Brand"/>
-          </div>
-          <div className="form-group">
-            <label>Model</label>
-            <input name="model" value={invoiceDetails.model} onChange={handleInputChange} placeholder="Model"/>
-          </div>
-          <div className="form-group">
-            <label>Total Cntr</label>
-            <input name="totalCntr" value={invoiceDetails.totalCntr} onChange={handleInputChange} placeholder="Counter"/>
-          </div>
-          <div className="form-group span-3">
-            <label>Contract</label>
-            <input name="contract" value={invoiceDetails.contract} onChange={handleInputChange} placeholder="Contract details"/>
-          </div>
+          {settings?.enableB2BFields && (
+            <>
+              <div className="form-group">
+                <label>Brand Name</label>
+                <input name="brandName" value={invoiceDetails.brandName} onChange={handleInputChange} placeholder="Brand"/>
+              </div>
+              <div className="form-group">
+                <label>Model</label>
+                <input name="model" value={invoiceDetails.model} onChange={handleInputChange} placeholder="Model"/>
+              </div>
+              <div className="form-group">
+                <label>Total Cntr</label>
+                <input name="totalCntr" value={invoiceDetails.totalCntr} onChange={handleInputChange} placeholder="Counter"/>
+              </div>
+              <div className="form-group span-3">
+                <label>Contract</label>
+                <input name="contract" value={invoiceDetails.contract} onChange={handleInputChange} placeholder="Contract details"/>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Reference numbers */}
-        <div className="card ref-entry-grid">
-          <div className="form-group"><label>D.N No</label><input name="dnNo" value={invoiceDetails.dnNo} onChange={handleInputChange} placeholder="D.N No"/></div>
-          <div className="form-group"><label>D.N Date</label><input type="date" name="dnDate" value={invoiceDetails.dnDate} onChange={handleInputChange}/></div>
-          <div className="form-group"><label>S.R No</label><input name="srNo" value={invoiceDetails.srNo} onChange={handleInputChange} placeholder="S.R No"/></div>
-          <div className="form-group"><label>S.R Date</label><input type="date" name="srDate" value={invoiceDetails.srDate} onChange={handleInputChange}/></div>
-          <div className="form-group"><label>L.P.O No</label><input name="lpoNo" value={invoiceDetails.lpoNo} onChange={handleInputChange} placeholder="L.P.O No"/></div>
-          <div className="form-group"><label>L.P.O Date</label><input type="date" name="lpoDate" value={invoiceDetails.lpoDate} onChange={handleInputChange}/></div>
-        </div>
+        {settings?.enableB2BFields && (
+          <div className="card ref-entry-grid">
+            <div className="form-group"><label>D.N No</label><input name="dnNo" value={invoiceDetails.dnNo} onChange={handleInputChange} placeholder="D.N No"/></div>
+            <div className="form-group"><label>D.N Date</label><input type="date" name="dnDate" value={invoiceDetails.dnDate} onChange={handleInputChange}/></div>
+            <div className="form-group"><label>S.R No</label><input name="srNo" value={invoiceDetails.srNo} onChange={handleInputChange} placeholder="S.R No"/></div>
+            <div className="form-group"><label>S.R Date</label><input type="date" name="srDate" value={invoiceDetails.srDate} onChange={handleInputChange}/></div>
+            <div className="form-group"><label>L.P.O No</label><input name="lpoNo" value={invoiceDetails.lpoNo} onChange={handleInputChange} placeholder="L.P.O No"/></div>
+            <div className="form-group"><label>L.P.O Date</label><input type="date" name="lpoDate" value={invoiceDetails.lpoDate} onChange={handleInputChange}/></div>
+          </div>
+        )}
 
         {/* Products */}
         <div className="card">
-          <h3 className="products-heading">Products</h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+            <h3 className="products-heading" style={{ margin: 0 }}>Products</h3>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 260px", maxWidth: 380 }}>
+              <ScanBarcode size={18} color="#2563eb" />
+              <input
+                ref={barcodeRef}
+                type="text"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                onKeyDown={handleBarcodeScan}
+                placeholder="Scan Barcode / SKU and press Enter..."
+                style={{
+                  width: "100%",
+                  padding: "8px 12px",
+                  border: "1.5px solid #bfdbfe",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  background: "#f8fafc",
+                  outline: "none"
+                }}
+              />
+            </div>
+          </div>
           <div className="table-scroll">
             <table className="products-table">
               <thead>
                 <tr>
                   <th>#</th><th>Particulars</th><th>Qty</th>
-                  <th>Stock</th><th>Rate (AED)</th><th>VAT %</th><th>VAT (AED)</th><th>Total</th><th></th>
+                  <th>Stock</th><th>Rate ({currency})</th><th>{taxLabel} %</th><th>{taxLabel} ({currency})</th><th>Total</th><th></th>
                 </tr>
               </thead>
               <tbody>
@@ -472,7 +577,7 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
                                 <li key={product._id} onMouseDown={() => selectProduct(p.id, product)}>
                                   <strong>{product.name}</strong>
                                   {product.sku && <span className="suggestion-label">SKU: {product.sku}</span>}
-                                  <span className="suggestion-label">Stock: {product.stock} | Price: AED {product.price}</span>
+                                  <span className="suggestion-label">Stock: {product.stock} | Price: {formatMoney(product.price, settings)}</span>
                                 </li>
                               ))}
                             </ul>
@@ -489,7 +594,7 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
                           style={{width:60}}
                         />
                       </td>
-                      <td style={{ fontWeight: 600, color: p.stock < 10 ? "#c00026" : "#2a7d4f", textAlign: "center" }}>
+                      <td style={{ fontWeight: 600, color: p.stock < 10 ? "#2563eb" : "#2a7d4f", textAlign: "center" }}>
                         {p.productId ? p.stock : "—"}
                       </td>
                       <td>
@@ -529,8 +634,8 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
             <textarea name="note" value={invoiceDetails.note} onChange={handleInputChange} rows={3} placeholder="Any note for this invoice..."/>
           </div>
           <div className="totals-summary">
-            <div className="total-line"><span>Without VAT</span><span>AED {subTotal.toFixed(2)}</span></div>
-            <div className="total-line pink"><span>Total VAT</span><span>AED {totalVat.toFixed(2)}</span></div>
+            <div className="total-line"><span>Subtotal</span><span>{formatMoney(subTotal, settings)}</span></div>
+            <div className="total-line pink"><span>Total {taxLabel}</span><span>{formatMoney(totalVat, settings)}</span></div>
             <div className="total-line">
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span>Discount</span>
@@ -540,33 +645,69 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
                   onChange={handleInputChange}
                   style={{ border: "1px solid #ddd", borderRadius: "4px", padding: "2px 5px", fontSize: "12px" }}
                 >
-                  <option value="flat">AED</option>
+                  <option value="flat">{currency}</option>
                   <option value="percentage">%</option>
                 </select>
               </div>
               <input type="number" name="discount" value={invoiceDetails.discount} onChange={handleInputChange} placeholder="0.00" className="discount-input"/>
             </div>
-            <div className="total-line pink bold"><span>G. Total</span><span>AED {grandTotal.toFixed(2)}</span></div>
+            <div className="total-line pink bold"><span>Grand Total</span><span>{formatMoney(grandTotal, settings)}</span></div>
           </div>
         </div>
 
         {/* Payment */}
         <div className="card payment-actions-row">
-          <div className="payment-check-group" style={{ display: "flex", flexWrap: "wrap", gap: "15px" }}>
+          <div className="payment-check-group" style={{ display: "flex", flexWrap: "wrap", gap: "15px", alignItems: "center" }}>
             <span>Payment Mode:</span>
-            <label><input type="checkbox" name="paymentCash"   checked={invoiceDetails.paymentCash}   onChange={handleInputChange}/> Cash</label>
-            <label><input type="checkbox" name="paymentCheque" checked={invoiceDetails.paymentCheque} onChange={handleInputChange}/> Cheque</label>
-            <label><input type="checkbox" name="paymentCard"   checked={invoiceDetails.paymentCard}   onChange={handleInputChange}/> Card</label>
-            <label><input type="checkbox" name="paymentBankTransfer" checked={invoiceDetails.paymentBankTransfer} onChange={handleInputChange}/> Bank Transfer</label>
+            {["Cash", "Cheque", "Card", "Bank Transfer"].map((method) => (
+              <label key={method}>
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  value={method}
+                  checked={invoiceDetails.paymentMethod === method}
+                  onChange={handleInputChange}
+                />{" "}
+                {method}
+              </label>
+            ))}
           </div>
+
+          {invoiceDetails.paymentMethod === "Cash" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "8px 12px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8 }}>
+              <label style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>
+                Cash Received ({currency}):
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="0.00"
+                value={cashReceived}
+                onChange={(e) => setCashReceived(e.target.value)}
+                style={{ width: 110, padding: "6px 10px", border: "1.5px solid #cbd5e1", borderRadius: 6, fontSize: 13 }}
+              />
+              {cashReceived !== "" && (
+                <span style={{
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: Number(cashReceived) >= grandTotal ? "#059669" : "#d97706"
+                }}>
+                  {Number(cashReceived) >= grandTotal
+                    ? `Change to Return: ${formatMoney(Number(cashReceived) - grandTotal, settings)}`
+                    : `Balance Due: ${formatMoney(grandTotal - Number(cashReceived), settings)}`}
+                </span>
+              )}
+            </div>
+          )}
           <div className="actions-group">
             <button className="btn-secondary" onClick={saveInvoice} disabled={isSaving}>
               <Save size={15}/> {isSaving ? "Saving..." : "Save Record"}
             </button>
-            <button className="btn-primary" onClick={() => window.print()}><Printer size={15}/> Print A4</button>
+            <button className="btn-primary" onClick={() => setShowPreviewModal(true)}><Printer size={15}/> Print Preview</button>
           </div>
           {message && (
-            <div style={{ width: "100%", color: message.startsWith("Saved") ? "#2a7d4f" : "#c00026", fontSize: 13, fontWeight: 600 }}>
+            <div style={{ width: "100%", color: message.startsWith("Saved") ? "#2a7d4f" : "#2563eb", fontSize: 13, fontWeight: 600 }}>
               {message}
             </div>
           )}
@@ -576,138 +717,113 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
 
       {/* ── PRINTABLE A4 ── */}
       {!savedInvoice && (
-        <div className="printable-invoice">
-          <div className="brand-strip">
-            {["Canon","RICOH","KYOCERa","Panasonic","SHARP","KONICA MINOLTA","TOSHIBA","HP","DEVELOP","brother"].map((b,i)=>(
-              <span key={i}>{b}</span>
-            ))}
-          </div>
-          <div className="inv-body">
-            <div className="inv-header">
-              <div className="inv-logo-block">
-                <img src="/logo.png" alt="logo" className="inv-logo"/>
-                <div className="logo-sub"><div>PHOTOCOPIER MAINT</div><div>&amp; STATIONERY EST.</div></div>
-              </div>
-              <div className="inv-company-info">
-                <div className="company-arabic-name">إيـمـاج اوفـيـس سـيـلـوشـن لاصلاح الالات ومعدات النسخ والقرطاسية</div>
-                <div className="company-details-line">تلفون: ٧٩٣-٣٢٥١-٠٥٠ - ٤٣١-٧٤٣٢-٠٥٠ - فاكس: ٣٩٧-٧٢١٣-٠٣ - ص.ب: ٨٥٢٠٧ - الصناعية - العين</div>
-                <div className="company-details-line">Tel.: 050-3251793 - 050-7432431 · Fax: 03-7213397 · P.O.Box: 85207 - Industrial Area - Al Ain - U.A.E.</div>
-                <div className="company-details-line">e - m a i l :&nbsp;imagealain@gmail.com</div>
-              </div>
+        <PrintableInvoice
+          settings={settings}
+          invoice={{
+            invoiceNumber: invoiceDetails.invNo || "DRAFT",
+            date: invoiceDetails.date,
+            customer: {
+              name: invoiceDetails.customerName,
+              location: invoiceDetails.location,
+              contact: invoiceDetails.contactNo,
+              trn: invoiceDetails.customerTrn
+            },
+            items: products
+              .filter((p) => p.name || p.quantity || p.price)
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                qty: Number(p.quantity) || 0,
+                rate: Number(p.price) || 0,
+                vat: Number(p.vat) || 0,
+                total: Number(p.total) || 0
+              })),
+            subtotal: subTotal,
+            vatTotal: totalVat,
+            discount: Number(invoiceDetails.discount) || 0,
+            discountType: invoiceDetails.discountType,
+            grandTotal,
+            paymentMethod: getPaymentMethod(),
+            details: {
+              brandName: invoiceDetails.brandName,
+              model: invoiceDetails.model,
+              totalCntr: invoiceDetails.totalCntr,
+              contract: invoiceDetails.contract,
+              dnNo: invoiceDetails.dnNo,
+              dnDate: invoiceDetails.dnDate,
+              srNo: invoiceDetails.srNo,
+              srDate: invoiceDetails.srDate,
+              lpoNo: invoiceDetails.lpoNo,
+              lpoDate: invoiceDetails.lpoDate,
+              note: invoiceDetails.note
+            }
+          }}
+        />
+      )}
+
+      {/* ── DRAFT PRINT PREVIEW MODAL ── */}
+      {showPreviewModal && !savedInvoice && (
+        <div className="modal-overlay print-modal-overlay" onClick={() => setShowPreviewModal(false)}>
+          <div className="modal-content-wrapper" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "900px" }}>
+            <div className="modal-header">
+              <h3>Print Preview ({invoiceDetails.invNo || "DRAFT"})</h3>
+              <button className="modal-close-btn" onClick={() => setShowPreviewModal(false)}>
+                <X size={20} />
+              </button>
             </div>
-            <div className="inv-title-row">
-              <span className="inv-title-arabic">فاتورة ضريبية</span>
-              <span className="inv-title-eng">TAX INVOICE</span>
-            </div>
-            <div className="trn-row">
-              <div className="trn-left">TRN: 100335760300003</div>
-              <div className="trn-right">
-                <span className="trn-label">Customer TRN:</span>
-                <div className="trn-boxes">
-                  {Array.from({length:15}).map((_,i)=>(
-                    <div className="trn-box" key={i}>{invoiceDetails.customerTrn?.[i]||""}</div>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <table className="info-table">
-              <tbody>
-                <tr>
-                  <td className="info-cell" style={{width:"50%"}}>Inv. No. : <strong>{invoiceDetails.invNo}</strong></td>
-                  <td className="info-cell">Date: <strong>{invoiceDetails.date}</strong></td>
-                </tr>
-                <tr><td className="info-cell" colSpan={2}>Customer Name: <strong>{invoiceDetails.customerName}</strong></td></tr>
-                <tr>
-                  <td className="info-cell">Area/Location: <strong>{invoiceDetails.location}</strong></td>
-                  <td className="info-cell">Contact No: <strong>{invoiceDetails.contactNo}</strong></td>
-                </tr>
-                <tr>
-                  <td className="info-cell">Brand Name: <strong>{invoiceDetails.brandName}</strong></td>
-                  <td className="info-cell">Model: <strong>{invoiceDetails.model}</strong></td>
-                  <td className="info-cell">Total Cntr: <strong>{invoiceDetails.totalCntr}</strong></td>
-                </tr>
-                <tr><td className="info-cell" colSpan={2}>Contract: <strong>{invoiceDetails.contract}</strong></td></tr>
-              </tbody>
-            </table>
-            <table className="ref-table">
-              <tbody>
-                <tr>
-                  <td className="ref-cell">D.N No: <strong>{invoiceDetails.dnNo}</strong></td>
-                  <td className="ref-cell">S.R No: <strong>{invoiceDetails.srNo}</strong></td>
-                  <td className="ref-cell">L.P.O No: <strong>{invoiceDetails.lpoNo}</strong></td>
-                </tr>
-                <tr>
-                  <td className="ref-cell">Date: <strong>{invoiceDetails.dnDate}</strong></td>
-                  <td className="ref-cell">Date: <strong>{invoiceDetails.srDate}</strong></td>
-                  <td className="ref-cell">Date: <strong>{invoiceDetails.lpoDate}</strong></td>
-                </tr>
-              </tbody>
-            </table>
-            <table className="items-table">
-              <thead>
-                <tr className="items-header">
-                  <th className="col-no"><div>الرقم</div><div>No.</div></th>
-                  <th className="col-particulars"><div>التفاصيل</div><div>Particulars</div></th>
-                  <th className="col-qty"><div>العدد</div><div>Qty.</div></th>
-                  <th className="col-rate"><div>سعر الوحدة</div><div>Rate</div></th>
-                  <th className="col-vat"><div>الضريبة</div><div>VAT</div></th>
-                  <th className="col-total"><div>المبلغ الاجمالي</div><div>Total Amount</div></th>
-                </tr>
-              </thead>
-              <tbody>
-                {products.map((p,i)=>(
-                  <tr key={p.id} className={i%2===1?"row-pink":""}>
-                    <td className="col-no">{i+1}</td>
-                    <td className="col-particulars text-left">{p.name}</td>
-                    <td className="col-qty">{p.quantity}</td>
-                    <td className="col-rate">{p.price?Number(p.price).toFixed(2):""}</td>
-                    <td className="col-vat">{p.vat>0?p.vat.toFixed(2):""}</td>
-                    <td className="col-total">{p.total>0?p.total.toFixed(2):""}</td>
-                  </tr>
-                ))}
-                {Array.from({length:Math.max(0,EMPTY_ROWS-products.length)}).map((_,i)=>(
-                  <tr key={`e-${i}`} className={(products.length+i)%2===1?"row-pink empty-row":"empty-row"}>
-                    <td/><td/><td/><td/><td/><td/>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <table className="footer-table">
-              <tbody>
-                <tr>
-                  <td className="footer-left" rowSpan={4}><div className="note-line">Note: {invoiceDetails.note}</div></td>
-                  <td className="footer-label">Without VAT</td>
-                  <td className="footer-value">{subTotal.toFixed(2)}</td>
-                </tr>
-                <tr>
-                  <td className="footer-label footer-pink">VAT</td>
-                  <td className="footer-value footer-pink">{totalVat.toFixed(2)}</td>
-                </tr>
-                <tr>
-                  <td className="footer-label">Discount</td>
-                  <td className="footer-value">
-                    {invoiceDetails.discountType === "percentage" 
-                      ? `${invoiceDetails.discount}% (AED ${(subTotal * (Number(invoiceDetails.discount) / 100)).toFixed(2)})`
-                      : `AED ${invoiceDetails.discount ? Number(invoiceDetails.discount).toFixed(2) : "0.00"}`
+            <div className="modal-body" style={{ padding: "20px", background: "#f5f5f5" }}>
+              <div style={{ border: "1px solid #ddd", margin: "0 auto", boxShadow: "0 4px 12px rgba(0,0,0,0.1)", background: "#fff" }}>
+                <PrintableInvoice
+                  settings={settings}
+                  invoice={{
+                    invoiceNumber: invoiceDetails.invNo || "DRAFT",
+                    date: invoiceDetails.date,
+                    customer: {
+                      name: invoiceDetails.customerName,
+                      location: invoiceDetails.location,
+                      contact: invoiceDetails.contactNo,
+                      trn: invoiceDetails.customerTrn
+                    },
+                    items: products
+                      .filter((p) => p.name || p.quantity || p.price)
+                      .map((p) => ({
+                        id: p.id,
+                        name: p.name,
+                        qty: Number(p.quantity) || 0,
+                        rate: Number(p.price) || 0,
+                        vat: Number(p.vat) || 0,
+                        total: Number(p.total) || 0
+                      })),
+                    subtotal: subTotal,
+                    vatTotal: totalVat,
+                    discount: Number(invoiceDetails.discount) || 0,
+                    discountType: invoiceDetails.discountType,
+                    grandTotal,
+                    paymentMethod: getPaymentMethod(),
+                    details: {
+                      brandName: invoiceDetails.brandName,
+                      model: invoiceDetails.model,
+                      totalCntr: invoiceDetails.totalCntr,
+                      contract: invoiceDetails.contract,
+                      dnNo: invoiceDetails.dnNo,
+                      dnDate: invoiceDetails.dnDate,
+                      srNo: invoiceDetails.srNo,
+                      srDate: invoiceDetails.srDate,
+                      lpoNo: invoiceDetails.lpoNo,
+                      lpoDate: invoiceDetails.lpoDate,
+                      note: invoiceDetails.note
                     }
-                  </td>
-                </tr>
-                <tr>
-                  <td className="footer-label footer-pink">G. total</td>
-                  <td className="footer-value footer-pink"><strong>{grandTotal.toFixed(2)}</strong></td>
-                </tr>
-              </tbody>
-            </table>
-            <div className="payment-row">
-              <span className="payment-desc-label">Payment Description</span>
-              <span className="payment-opt">Cash: <span className="checkbox-box">{invoiceDetails.paymentCash?"✓":""}</span></span>
-              <span className="payment-opt">Cheque: <span className="checkbox-box">{invoiceDetails.paymentCheque?"✓":""}</span></span>
-              <span className="payment-opt">Card: <span className="checkbox-box">{invoiceDetails.paymentCard?"✓":""}</span></span>
-              <span className="payment-opt">Bank Transfer: <span className="checkbox-box">{invoiceDetails.paymentBankTransfer?"✓":""}</span></span>
+                  }}
+                />
+              </div>
             </div>
-            <div className="signature-row">
-              <span>Customer Signature: ___________________________</span>
-              <span>For Image Office Solutions</span>
+            <div className="modal-footer-actions">
+              <button className="btn-secondary" onClick={() => setShowPreviewModal(false)}>
+                Close Preview
+              </button>
+              <button className="btn-primary" onClick={() => window.print()}>
+                <Printer size={15}/> Print Now
+              </button>
             </div>
           </div>
         </div>
@@ -724,140 +840,8 @@ const StaffDashboard = ({ productsCatalog = [], onCreateInvoice, onRefresh, invo
               </button>
             </div>
             <div className="modal-body" style={{ padding: "20px", background: "#f5f5f5" }}>
-              <div className="printable-invoice" style={{ display: "block", position: "relative", border: "1px solid #ddd", margin: "0 auto", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}>
-                <div className="brand-strip">
-                  {["Canon","RICOH","KYOCERa","Panasonic","SHARP","KONICA MINOLTA","TOSHIBA","HP","DEVELOP","brother"].map((b,i)=>(
-                    <span key={i}>{b}</span>
-                  ))}
-                </div>
-                <div className="inv-body">
-                  <div className="inv-header">
-                    <div className="inv-logo-block">
-                      <img src="/logo.png" alt="logo" className="inv-logo"/>
-                      <div className="logo-sub"><div>PHOTOCOPIER MAINT</div><div>&amp; STATIONERY EST.</div></div>
-                    </div>
-                    <div className="inv-company-info">
-                      <div className="company-arabic-name">إيـمـاج اوفـيـس سـيـلـوشـن لاصلاح الالات ومعدات النسخ والقرطاسية</div>
-                      <div className="company-details-line">تلفون: ٧٩٣-٣٢٥١-٠٥٠ - ٤٣١-٧٤٣٢-٠٥٠ - فاكس: ٣٩٧-٧٢١٣-٠٣ - ص.ب: ٨٥٢٠٧ - الصناعية - العين</div>
-                      <div className="company-details-line">Tel.: 050-3251793 - 050-7432431 · Fax: 03-7213397 · P.O.Box: 85207 - Industrial Area - Al Ain - U.A.E.</div>
-                      <div className="company-details-line">e - m a i l :&nbsp;imagealain@gmail.com</div>
-                    </div>
-                  </div>
-                  <div className="inv-title-row">
-                    <span className="inv-title-arabic">فاتورة ضريبية</span>
-                    <span className="inv-title-eng">TAX INVOICE</span>
-                  </div>
-                  <div className="trn-row">
-                    <div className="trn-left">TRN: 100335760300003</div>
-                    <div className="trn-right">
-                      <span className="trn-label">Customer TRN:</span>
-                      <div className="trn-boxes">
-                        {Array.from({length:15}).map((_,i)=>(
-                          <div className="trn-box" key={i}>{savedInvoice.customer?.trn?.[i]||""}</div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <table className="info-table">
-                    <tbody>
-                      <tr>
-                        <td className="info-cell" style={{width:"50%"}}>Inv. No. : <strong>{savedInvoice.invoiceNumber}</strong></td>
-                        <td className="info-cell">Date: <strong>{savedInvoice.date ? new Date(savedInvoice.date).toLocaleDateString("en-AE") : ""}</strong></td>
-                      </tr>
-                      <tr><td className="info-cell" colSpan={2}>Customer Name: <strong>{savedInvoice.customer?.name}</strong></td></tr>
-                      <tr>
-                        <td className="info-cell">Area/Location: <strong>{savedInvoice.customer?.location}</strong></td>
-                        <td className="info-cell">Contact No: <strong>{savedInvoice.customer?.contact}</strong></td>
-                      </tr>
-                      <tr>
-                        <td className="info-cell">Brand Name: <strong>{savedInvoice.details?.brandName || "—"}</strong></td>
-                        <td className="info-cell">Model: <strong>{savedInvoice.details?.model || "—"}</strong></td>
-                        <td className="info-cell">Total Cntr: <strong>{savedInvoice.details?.totalCntr || "—"}</strong></td>
-                      </tr>
-                      <tr><td className="info-cell" colSpan={2}>Contract: <strong>{savedInvoice.details?.contract || "—"}</strong></td></tr>
-                    </tbody>
-                  </table>
-                  <table className="ref-table">
-                    <tbody>
-                      <tr>
-                        <td className="ref-cell">D.N No: <strong>{savedInvoice.details?.dnNo || "—"}</strong></td>
-                        <td className="ref-cell">S.R No: <strong>{savedInvoice.details?.srNo || "—"}</strong></td>
-                        <td className="ref-cell">L.P.O No: <strong>{savedInvoice.details?.lpoNo || "—"}</strong></td>
-                      </tr>
-                      <tr>
-                        <td className="ref-cell">Date: <strong>{savedInvoice.details?.dnDate || "—"}</strong></td>
-                        <td className="ref-cell">Date: <strong>{savedInvoice.details?.srDate || "—"}</strong></td>
-                        <td className="ref-cell">Date: <strong>{savedInvoice.details?.lpoDate || "—"}</strong></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <table className="items-table">
-                    <thead>
-                      <tr className="items-header">
-                        <th className="col-no"><div>الرقم</div><div>No.</div></th>
-                        <th className="col-particulars"><div>التفاصيل</div><div>Particulars</div></th>
-                        <th className="col-qty"><div>العدد</div><div>Qty.</div></th>
-                        <th className="col-rate"><div>سعر الوحدة</div><div>Rate</div></th>
-                        <th className="col-vat"><div>الضريبة</div><div>VAT</div></th>
-                        <th className="col-total"><div>المبلغ الاجمالي</div><div>Total Amount</div></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {savedInvoice.items?.map((p,i)=>(
-                        <tr key={p._id || i} className={i%2===1?"row-pink":""}>
-                          <td className="col-no">{i+1}</td>
-                          <td className="col-particulars text-left">{p.name}</td>
-                          <td className="col-qty">{p.qty}</td>
-                          <td className="col-rate">{p.rate?Number(p.rate).toFixed(2):""}</td>
-                          <td className="col-vat">{p.vat>0?p.vat.toFixed(2):""}</td>
-                          <td className="col-total">{p.total>0?p.total.toFixed(2):""}</td>
-                        </tr>
-                      ))}
-                      {Array.from({length:Math.max(0,EMPTY_ROWS-(savedInvoice.items?.length || 0))}).map((_,i)=>(
-                        <tr key={`e-${i}`} className={((savedInvoice.items?.length || 0)+i)%2===1?"row-pink empty-row":"empty-row"}>
-                          <td/><td/><td/><td/><td/><td/>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <table className="footer-table">
-                    <tbody>
-                      <tr>
-                        <td className="footer-left" rowSpan={4}><div className="note-line">Note: {savedInvoice.details?.note || "—"}</div></td>
-                        <td className="footer-label">Without VAT</td>
-                        <td className="footer-value">{(savedInvoice.subtotal || 0).toFixed(2)}</td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label footer-pink">VAT</td>
-                        <td className="footer-value footer-pink">{(savedInvoice.vatTotal || 0).toFixed(2)}</td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label">Discount</td>
-                        <td className="footer-value">
-                          {savedInvoice.discountType === "percentage" 
-                            ? `${savedInvoice.discount}% (AED ${(savedInvoice.subtotal * (Number(savedInvoice.discount) / 100)).toFixed(2)})`
-                            : `AED ${savedInvoice.discount ? Number(savedInvoice.discount).toFixed(2) : "0.00"}`
-                          }
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="footer-label footer-pink">G. total</td>
-                        <td className="footer-value footer-pink"><strong>{(savedInvoice.grandTotal || 0).toFixed(2)}</strong></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <div className="payment-row">
-                    <span className="payment-desc-label">Payment Description</span>
-                    <span className="payment-opt">Cash: <span className="checkbox-box">{savedInvoice.paymentMethod?.includes("Cash")?"✓":""}</span></span>
-                    <span className="payment-opt">Cheque: <span className="checkbox-box">{savedInvoice.paymentMethod?.includes("Cheque")?"✓":""}</span></span>
-                    <span className="payment-opt">Card: <span className="checkbox-box">{savedInvoice.paymentMethod?.includes("Card")?"✓":""}</span></span>
-                    <span className="payment-opt">Bank Transfer: <span className="checkbox-box">{savedInvoice.paymentMethod?.includes("Bank Transfer")?"✓":""}</span></span>
-                  </div>
-                  <div className="signature-row">
-                    <span>Customer Signature: ___________________________</span>
-                    <span>For Image Office Solutions</span>
-                  </div>
-                </div>
+              <div style={{ border: "1px solid #ddd", margin: "0 auto", boxShadow: "0 4px 12px rgba(0,0,0,0.1)", background: "#fff" }}>
+                <PrintableInvoice invoice={savedInvoice} settings={settings} />
               </div>
             </div>
             <div className="modal-footer-actions">
