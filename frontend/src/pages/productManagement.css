@@ -1,4 +1,4 @@
-/* Product Management Styles */
+﻿/* Product Management Styles */
 
 .error-banner {
   display: flex;
@@ -7,7 +7,7 @@
   gap: 12px;
   background: #fee;
   border: 1px solid #f5c2c7;
-  color: #c00026;
+  color: #2563eb;
   padding: 12px 16px;
   border-radius: 8px;
   margin-bottom: 20px;
@@ -18,7 +18,7 @@
 .error-banner button {
   background: none;
   border: none;
-  color: #c00026;
+  color: #2563eb;
   cursor: pointer;
   padding: 0;
   display: flex;
@@ -35,7 +35,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 18px;
-  background: #c00026;
+  background: #2563eb;
   color: white;
   border: none;
   border-radius: 8px;
@@ -48,7 +48,7 @@
 .add-btn:hover {
   background: #a00020;
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(192, 0, 38, 0.3);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }
 
 .add-btn:active {
@@ -121,13 +121,13 @@
 }
 
 .action-btn.delete-btn {
-  color: #c00026;
+  color: #2563eb;
 }
 
 .action-btn.delete-btn:hover {
   background: #fee;
-  border-color: #c00026;
-  box-shadow: 0 2px 8px rgba(192, 0, 38, 0.2);
+  border-color: #2563eb;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
 }
 
 /* Modal */
@@ -194,7 +194,7 @@
 }
 
 .modal-close:hover {
-  color: #c00026;
+  color: #2563eb;
 }
 
 /* Form */
@@ -228,8 +228,8 @@
 
 .form-group input:focus {
   outline: none;
-  border-color: #c00026;
-  box-shadow: 0 0 0 3px rgba(192, 0, 38, 0.1);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
 }
 
 .form-row {
@@ -278,14 +278,14 @@
 }
 
 .btn-primary {
-  background: #c00026;
+  background: #2563eb;
   color: white;
   flex: 1;
 }
 
 .btn-primary:hover:not(:disabled) {
   background: #a00020;
-  box-shadow: 0 4px 12px rgba(192, 0, 38, 0.3);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }
 
 .btn-primary:disabled {
@@ -309,14 +309,14 @@
 }
 
 .btn-danger {
-  background: #c00026;
+  background: #2563eb;
   color: white;
   flex: 1;
 }
 
 .btn-danger:hover:not(:disabled) {
   background: #a00020;
-  box-shadow: 0 4px 12px rgba(192, 0, 38, 0.3);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }
 
 .btn-danger:disabled {

@@ -1,6 +1,7 @@
 import React from "react";
 import Sidebar from "../components/sidebar";
-import { groupInvoicesByWeek, getTodayKey, normalizeInvoice, summarizeInvoices, toDateKey, toMonthKey } from "../utils/reports";
+import { useSettings } from "../context/SettingsContext";
+import { formatMoney, groupInvoicesByWeek, getTodayKey, isActiveInvoice, normalizeInvoice, summarizeInvoices, toDateKey, toMonthKey } from "../utils/reports";
 import "./dashboard.css";
 import "./dashboard-analytics.css";
 
@@ -11,7 +12,7 @@ const DonutChart = ({ segments, size = 180, stroke = 32, children }) => {
 
   return (
     <svg width={size} height={size} style={{ transform: "rotate(-90deg)", display: "block" }}>
-      <circle cx={center} cy={center} r={radius} fill="none" stroke="#f0dfe4" strokeWidth={stroke} />
+      <circle cx={center} cy={center} r={radius} fill="none" stroke="#e2e8f0" strokeWidth={stroke} />
       {segments.map((segment, index) => {
         const dash = (segment.pct / 100) * circumference;
         const offset = segments
@@ -53,7 +54,7 @@ const DonutChart = ({ segments, size = 180, stroke = 32, children }) => {
   );
 };
 
-const BarChart = ({ data, color = "#c00026" }) => {
+const BarChart = ({ data, color = "#2563eb", currencySymbol = "AED" }) => {
   const max = Math.max(...data.map((entry) => entry.value), 1);
 
   return (
@@ -71,38 +72,48 @@ const BarChart = ({ data, color = "#c00026" }) => {
             />
           </div>
           <div className="bar-label">{entry.label}</div>
-          <div className="bar-value">AED {entry.value.toLocaleString()}</div>
+          <div className="bar-value">{currencySymbol} {entry.value.toLocaleString()}</div>
         </div>
       ))}
     </div>
   );
 };
 
+const PAYMENT_COLORS = ["#2563eb", "#93c5fd", "#3a5fd9", "#2a7d4f", "#d4820a"];
+
 const Dashboard = ({ products = [], invoices = [] }) => {
-  const todayLabel = new Date().toLocaleDateString("en-AE", {
+  const { settings } = useSettings();
+  const currency = settings?.currencySymbol || settings?.currencyCode || "AED";
+  const taxLabel = settings?.taxLabel || "VAT";
+
+  const todayLabel = new Date().toLocaleDateString("en-US", {
     weekday: "long",
     year: "numeric",
     month: "long",
     day: "numeric"
   });
 
-  const normalizedInvoices = invoices.map(normalizeInvoice);
-  const todayInvoices = normalizedInvoices.filter((invoice) => toDateKey(invoice.date) === getTodayKey());
+  const activeInvoices = invoices.filter(isActiveInvoice).map(normalizeInvoice);
+  const todayInvoices = activeInvoices.filter((invoice) => toDateKey(invoice.date) === getTodayKey());
   const monthKey = toMonthKey(new Date());
-  const monthlyInvoices = normalizedInvoices.filter((invoice) => toMonthKey(invoice.date) === monthKey);
+  const monthlyInvoices = activeInvoices.filter((invoice) => toMonthKey(invoice.date) === monthKey);
 
-  // These summaries feed every stat, chart, and table from the same live invoice data.
   const daySummary = summarizeInvoices(todayInvoices);
   const monthlySummary = summarizeInvoices(monthlyInvoices);
   const monthlyWeeks = groupInvoicesByWeek(monthlyInvoices);
-  const cashAmount = todayInvoices
-    .filter((invoice) => invoice.payment === "Cash")
-    .reduce((sum, invoice) => sum + invoice.grand, 0);
-  const chequeAmount = todayInvoices
-    .filter((invoice) => invoice.payment === "Cheque")
-    .reduce((sum, invoice) => sum + invoice.grand, 0);
-  const cashPct = daySummary.grand ? Math.round((cashAmount / daySummary.grand) * 100) : 0;
-  const chequePct = daySummary.grand ? Math.max(100 - cashPct, 0) : 0;
+  const lowStockProducts = products.filter((p) => Number(p.stock || 0) <= 5);
+
+  const paymentMap = new Map();
+  todayInvoices.forEach((inv) => {
+    const method = inv.payment || "Cash";
+    paymentMap.set(method, (paymentMap.get(method) || 0) + inv.grand);
+  });
+  const paymentEntries = Array.from(paymentMap.entries()).map(([method, amount], index) => ({
+    method,
+    amount,
+    pct: daySummary.grand ? Math.round((amount / daySummary.grand) * 100) : 0,
+    color: PAYMENT_COLORS[index % PAYMENT_COLORS.length]
+  }));
 
   const weekPercents = monthlyWeeks.map((week, index) => {
     if (!monthlySummary.grand) return 0;
@@ -111,7 +122,7 @@ const Dashboard = ({ products = [], invoices = [] }) => {
     }
     return Math.round((week.grand / monthlySummary.grand) * 100);
   });
-  const weekColors = ["#c00026", "#e07090", "#edb9c7", "#f5d5df", "#f9e8ee"];
+  const weekColors = ["#2563eb", "#60a5fa", "#93c5fd", "#bfdbfe", "#e0f2fe"];
 
   return (
     <div className="page-layout">
@@ -123,14 +134,14 @@ const Dashboard = ({ products = [], invoices = [] }) => {
             <h2 className="page-title">Analytics Dashboard</h2>
             <p className="page-subtitle">{todayLabel}</p>
           </div>
-          <div className="da-badge">Owner View</div>
+          <div className="da-badge">{settings?.shopName || "Owner View"}</div>
         </div>
 
         <div className="da-stats-row">
           <div className="da-stat-card">
-            <div className="da-stat-icon" style={{ background: "#fff0f2", color: "#c00026" }}>AED</div>
+            <div className="da-stat-icon" style={{ background: "#eff6ff", color: "#2563eb" }}>{currency}</div>
             <div>
-              <div className="da-stat-value">AED {daySummary.grand.toFixed(2)}</div>
+              <div className="da-stat-value">{formatMoney(daySummary.grand, settings)}</div>
               <div className="da-stat-label">Today's Revenue</div>
             </div>
           </div>
@@ -144,14 +155,14 @@ const Dashboard = ({ products = [], invoices = [] }) => {
           <div className="da-stat-card">
             <div className="da-stat-icon" style={{ background: "#fff8ed", color: "#d4820a" }}>%</div>
             <div>
-              <div className="da-stat-value">AED {daySummary.vat.toFixed(2)}</div>
-              <div className="da-stat-label">VAT Collected Today</div>
+              <div className="da-stat-value">{formatMoney(daySummary.vat, settings)}</div>
+              <div className="da-stat-label">{taxLabel} Collected Today</div>
             </div>
           </div>
           <div className="da-stat-card">
             <div className="da-stat-icon" style={{ background: "#f5f0ff", color: "#7c3aed" }}>M</div>
             <div>
-              <div className="da-stat-value">AED {monthlySummary.grand.toLocaleString()}</div>
+              <div className="da-stat-value">{formatMoney(monthlySummary.grand, settings)}</div>
               <div className="da-stat-label">Monthly Revenue</div>
             </div>
           </div>
@@ -161,37 +172,30 @@ const Dashboard = ({ products = [], invoices = [] }) => {
           <div className="da-chart-card">
             <div className="da-chart-title">
               Daily Payment Split
-              <span className="da-chart-sub">Today's invoices</span>
+              <span className="da-chart-sub">Today's active invoices</span>
             </div>
 
             <div className="da-donut-wrap">
               <DonutChart
                 size={180}
                 stroke={30}
-                segments={[
-                  { pct: cashPct, color: "#c00026" },
-                  { pct: chequePct, color: "#edb9c7" }
-                ]}
+                segments={paymentEntries.length ? paymentEntries : [{ pct: 0, color: "#e2e8f0" }]}
               >
-                <div style={{ fontWeight: 700, fontSize: 22, color: "#c00026", lineHeight: 1 }}>{todayInvoices.length}</div>
+                <div style={{ fontWeight: 700, fontSize: 22, color: "#2563eb", lineHeight: 1 }}>{todayInvoices.length}</div>
                 <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>Invoices</div>
               </DonutChart>
 
               <div className="da-legend">
-                <div className="da-legend-item">
-                  <span className="da-dot" style={{ background: "#c00026" }} />
-                  <div>
-                    <div className="da-leg-label">Cash</div>
-                    <div className="da-leg-val">AED {cashAmount.toFixed(2)} <em>({cashPct}%)</em></div>
+                {paymentEntries.map((entry) => (
+                  <div key={entry.method} className="da-legend-item">
+                    <span className="da-dot" style={{ background: entry.color }} />
+                    <div>
+                      <div className="da-leg-label">{entry.method}</div>
+                      <div className="da-leg-val">{formatMoney(entry.amount, settings)} <em>({entry.pct}%)</em></div>
+                    </div>
                   </div>
-                </div>
-                <div className="da-legend-item">
-                  <span className="da-dot" style={{ background: "#edb9c7" }} />
-                  <div>
-                    <div className="da-leg-label">Cheque</div>
-                    <div className="da-leg-val">AED {chequeAmount.toFixed(2)} <em>({chequePct}%)</em></div>
-                  </div>
-                </div>
+                ))}
+                {paymentEntries.length === 0 && <div className="da-leg-val">No invoices today.</div>}
                 <div className="da-legend-item">
                   <span className="da-dot" style={{ background: "#f5f0ff" }} />
                   <div>
@@ -215,10 +219,10 @@ const Dashboard = ({ products = [], invoices = [] }) => {
                 stroke={30}
                 segments={monthlyWeeks.map((week, index) => ({
                   pct: weekPercents[index] || 0,
-                  color: weekColors[index] || "#f9e8ee"
+                  color: weekColors[index] || "#e0f2fe"
                 }))}
               >
-                <div style={{ fontWeight: 700, fontSize: 20, color: "#c00026", lineHeight: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 20, color: "#2563eb", lineHeight: 1 }}>
                   {monthlySummary.invoices}
                 </div>
                 <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>Total Inv.</div>
@@ -227,10 +231,10 @@ const Dashboard = ({ products = [], invoices = [] }) => {
               <div className="da-legend">
                 {monthlyWeeks.map((week, index) => (
                   <div key={week.week} className="da-legend-item">
-                    <span className="da-dot" style={{ background: weekColors[index] || "#f9e8ee" }} />
+                    <span className="da-dot" style={{ background: weekColors[index] || "#e0f2fe" }} />
                     <div>
                       <div className="da-leg-label">{week.week} - {week.invoices} inv.</div>
-                      <div className="da-leg-val">AED {week.grand.toLocaleString()} <em>({weekPercents[index] || 0}%)</em></div>
+                      <div className="da-leg-val">{formatMoney(week.grand, settings)} <em>({weekPercents[index] || 0}%)</em></div>
                     </div>
                   </div>
                 ))}
@@ -249,14 +253,59 @@ const Dashboard = ({ products = [], invoices = [] }) => {
                 label: week.week,
                 value: week.grand
               }))}
-              color="#c00026"
+              color="#2563eb"
+              currencySymbol={currency}
             />
             <div className="da-bar-total">
-              Total: <strong>AED {monthlySummary.grand.toLocaleString()}</strong>
-              &nbsp;-&nbsp; VAT: <strong>AED {monthlySummary.vat.toFixed(2)}</strong>
+              Total: <strong>{formatMoney(monthlySummary.grand, settings)}</strong>
+              &nbsp;-&nbsp; {taxLabel}: <strong>{formatMoney(monthlySummary.vat, settings)}</strong>
             </div>
           </div>
         </div>
+
+        {lowStockProducts.length > 0 && (
+          <div className="card" style={{ marginBottom: 20, borderLeft: "4px solid #2563eb" }}>
+            <div className="da-table-header">
+              <h3 className="products-heading" style={{ margin: 0, color: "#2563eb" }}>
+                Low Stock Alerts ({lowStockProducts.length})
+              </h3>
+              <span className="da-inv-count">Stock ≤ 5</span>
+            </div>
+            <div className="table-scroll" style={{ marginTop: 12 }}>
+              <table className="products-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>SKU</th>
+                    <th>Category</th>
+                    <th>Remaining Stock</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lowStockProducts.slice(0, 8).map((p) => (
+                    <tr key={p._id || p.id}>
+                      <td style={{ fontWeight: 600 }}>{p.name}</td>
+                      <td>{p.sku || "—"}</td>
+                      <td>{p.category || "General"}</td>
+                      <td>
+                        <span style={{
+                          padding: "3px 10px",
+                          borderRadius: 20,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          background: p.stock === 0 ? "#fde8ec" : "#fff4e5",
+                          color: p.stock === 0 ? "#2563eb" : "#b45309"
+                        }}>
+                          {p.stock === 0 ? "Out of Stock (0)" : `${p.stock} left`}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="card">
           <div className="da-table-header">
@@ -270,8 +319,8 @@ const Dashboard = ({ products = [], invoices = [] }) => {
                   <th>Inv. No</th>
                   <th>Customer</th>
                   <th>Items</th>
-                  <th>Without VAT</th>
-                  <th>VAT (5%)</th>
+                  <th>Subtotal</th>
+                  <th>{taxLabel}</th>
                   <th>Grand Total</th>
                   <th>Payment</th>
                 </tr>
@@ -279,12 +328,12 @@ const Dashboard = ({ products = [], invoices = [] }) => {
               <tbody>
                 {todayInvoices.map((invoice) => (
                   <tr key={invoice.id}>
-                    <td style={{ fontWeight: 600, color: "#c00026" }}>{invoice.invNo}</td>
+                    <td style={{ fontWeight: 600, color: "#2563eb" }}>{invoice.invNo}</td>
                     <td>{invoice.customer}</td>
                     <td style={{ textAlign: "center" }}>{invoice.items}</td>
-                    <td>AED {invoice.total.toFixed(2)}</td>
-                    <td>AED {invoice.vat.toFixed(2)}</td>
-                    <td style={{ fontWeight: 700 }}>AED {invoice.grand.toFixed(2)}</td>
+                    <td>{formatMoney(invoice.total, settings)}</td>
+                    <td>{formatMoney(invoice.vat, settings)}</td>
+                    <td style={{ fontWeight: 700 }}>{formatMoney(invoice.grand, settings)}</td>
                     <td>
                       <span style={{
                         background: invoice.payment === "Cash" ? "#f0fff6" : "#f0f4ff",
@@ -300,18 +349,18 @@ const Dashboard = ({ products = [], invoices = [] }) => {
                 {todayInvoices.length === 0 && (
                   <tr>
                     <td colSpan={7} style={{ textAlign: "center", color: "#999", padding: 18 }}>
-                      No invoices found for today.
+                      No active invoices found for today.
                     </td>
                   </tr>
                 )}
               </tbody>
               <tfoot>
-                <tr style={{ background: "#fce4ec", fontWeight: 700 }}>
+                <tr style={{ background: "#eff6ff", fontWeight: 700 }}>
                   <td colSpan={2}>Total</td>
                   <td style={{ textAlign: "center" }}>{daySummary.items}</td>
-                  <td>AED {daySummary.total.toFixed(2)}</td>
-                  <td>AED {daySummary.vat.toFixed(2)}</td>
-                  <td>AED {daySummary.grand.toFixed(2)}</td>
+                  <td>{formatMoney(daySummary.total, settings)}</td>
+                  <td>{formatMoney(daySummary.vat, settings)}</td>
+                  <td>{formatMoney(daySummary.grand, settings)}</td>
                   <td></td>
                 </tr>
               </tfoot>

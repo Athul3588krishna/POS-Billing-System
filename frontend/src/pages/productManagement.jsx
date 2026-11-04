@@ -1,30 +1,41 @@
 import React, { useEffect, useState, useMemo } from "react";
 import Sidebar from "../components/sidebar";
 import { createApi, readSession } from "../api/client";
+import { useSettings } from "../context/SettingsContext";
+import { exportToCsv } from "../utils/reports";
 import "./productManagement.css";
-import { Plus, Edit2, Trash2, X } from "lucide-react";
+import { Plus, Edit2, Trash2, X, Download } from "lucide-react";
 
-const ProductManagement = () => {
+const ProductManagement = ({ onRefresh }) => {
+  const { settings } = useSettings();
   const session = readSession();
   const api = useMemo(() => (session ? createApi(session) : null), [session?.token]);
-  
+
+  const currency = settings?.currencySymbol || settings?.currencyCode || "AED";
+  const taxLabel = settings?.taxLabel || "VAT";
+  const defaultTax = String(settings?.defaultTaxRate ?? 5);
+
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All");
 
   const [formData, setFormData] = useState({
     name: "",
     sku: "",
-    category: "",
+    category: "General",
     price: "",
     stock: "0",
-    vat: "5"
+    vat: defaultTax,
+    vatApplicable: true,
+    serialNumber: "",
+    warrantyMonths: "0"
   });
 
-  // Load products
   const loadProducts = async () => {
     if (!api) return;
     setLoading(true);
@@ -43,20 +54,18 @@ const ProductManagement = () => {
     loadProducts();
   }, []);
 
-  // Handle form input
   const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    const { name, value, type, checked } = e.target;
+    setFormData(prev => ({ ...prev, [name]: type === "checkbox" ? checked : value }));
   };
 
-  // Handle save (create or update)
   const handleSave = async (e) => {
     e.preventDefault();
     if (!api) return;
 
-    const { name, sku, category, price, stock, vat } = formData;
-    if (!name || !sku || !category || !price) {
-      setError("All required fields must be filled");
+    const { name, sku, category, price, stock, vat, vatApplicable, serialNumber, warrantyMonths } = formData;
+    if (!name || price === "") {
+      setError("Product name and price are required");
       return;
     }
 
@@ -66,22 +75,24 @@ const ProductManagement = () => {
       const payload = {
         name,
         sku,
-        category,
+        category: category || "General",
         price: parseFloat(price),
-        stock: parseInt(stock) || 0,
-        vat: parseFloat(vat)
+        stock: parseInt(stock, 10) || 0,
+        vat: parseFloat(vat) || 0,
+        vatApplicable: Boolean(vatApplicable),
+        serialNumber: serialNumber || "",
+        warrantyMonths: parseInt(warrantyMonths, 10) || 0
       };
 
       if (editingId) {
-        // Update
         await api.updateProduct(editingId, payload);
       } else {
-        // Create
         await api.createProduct(payload);
       }
       resetForm();
       setShowModal(false);
       await loadProducts();
+      await onRefresh?.();
     } catch (err) {
       setError(err.message || "Failed to save product");
     } finally {
@@ -89,21 +100,22 @@ const ProductManagement = () => {
     }
   };
 
-  // Handle edit
   const handleEdit = (product) => {
     setFormData({
       name: product.name,
-      sku: product.sku,
-      category: product.category,
+      sku: product.sku || "",
+      category: product.category || "General",
       price: product.price,
-      stock: product.stock || 0,
-      vat: product.vat || "5"
+      stock: product.stock ?? 0,
+      vat: product.vat ?? defaultTax,
+      vatApplicable: product.vatApplicable !== false,
+      serialNumber: product.serialNumber || "",
+      warrantyMonths: product.warrantyMonths ?? 0
     });
     setEditingId(product._id || product.id);
     setShowModal(true);
   };
 
-  // Handle delete
   const handleDelete = async (id) => {
     if (!api) return;
     setLoading(true);
@@ -112,6 +124,7 @@ const ProductManagement = () => {
       await api.deleteProduct(id);
       setDeleteConfirm(null);
       await loadProducts();
+      await onRefresh?.();
     } catch (err) {
       setError(err.message || "Failed to delete product");
     } finally {
@@ -119,14 +132,55 @@ const ProductManagement = () => {
     }
   };
 
-  // Reset form
   const resetForm = () => {
-    setFormData({ name: "", sku: "", category: "", price: "", stock: "0", vat: "5" });
+    setFormData({
+      name: "",
+      sku: "",
+      category: "General",
+      price: "",
+      stock: "0",
+      vat: defaultTax,
+      vatApplicable: true,
+      serialNumber: "",
+      warrantyMonths: "0"
+    });
     setEditingId(null);
     setError("");
   };
 
-  // Open add modal
+  const categories = useMemo(() => {
+    const set = new Set(products.map((p) => p.category || "General"));
+    return ["All", ...Array.from(set).sort()];
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return products.filter((p) => {
+      const matchesCat = categoryFilter === "All" || (p.category || "General") === categoryFilter;
+      const matchesSearch =
+        !q ||
+        (p.name || "").toLowerCase().includes(q) ||
+        (p.sku || "").toLowerCase().includes(q);
+      return matchesCat && matchesSearch;
+    });
+  }, [products, searchTerm, categoryFilter]);
+
+  const handleExportCsv = () => {
+    exportToCsv(
+      `products-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Name", "SKU", "Category", `Price (${currency})`, "Stock", `${taxLabel} (%)`, "Tax Applicable"],
+      filteredProducts.map((p) => [
+        p.name,
+        p.sku || "",
+        p.category || "General",
+        Number(p.price || 0).toFixed(2),
+        p.stock || 0,
+        p.vat ?? 5,
+        p.vatApplicable !== false ? "Yes" : "No"
+      ])
+    );
+  };
+
   const handleAddNew = () => {
     resetForm();
     setShowModal(true);
@@ -141,9 +195,33 @@ const ProductManagement = () => {
             <h2 className="page-title">Product Management</h2>
             <p className="page-subtitle">Add, edit, or remove products from your inventory</p>
           </div>
-          <button className="add-btn" onClick={handleAddNew}>
-            <Plus size={18} /> Add Product
-          </button>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button className="btn-secondary" onClick={handleExportCsv} disabled={filteredProducts.length === 0}>
+              <Download size={16} /> Export CSV
+            </button>
+            <button className="add-btn" onClick={handleAddNew}>
+              <Plus size={18} /> Add Product
+            </button>
+          </div>
+        </div>
+
+        <div className="card" style={{ marginBottom: 16, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            type="text"
+            placeholder="Search by product name or SKU..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            style={{ flex: 1, minWidth: 220, padding: "9px 12px", border: "1.5px solid #e2e8f0", borderRadius: 8, fontSize: 13 }}
+          />
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            style={{ padding: "9px 12px", border: "1.5px solid #e2e8f0", borderRadius: 8, fontSize: 13 }}
+          >
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>{cat === "All" ? "All Categories" : cat}</option>
+            ))}
+          </select>
         </div>
 
         {error && (
@@ -163,39 +241,48 @@ const ProductManagement = () => {
                   <th>Product Name</th>
                   <th>SKU</th>
                   <th>Category</th>
-                  <th>Price (AED)</th>
+                  <th>Price ({currency})</th>
                   <th>Stock</th>
-                  <th>VAT (%)</th>
+                  <th>{taxLabel} (%)</th>
+                  {settings?.enableWarrantyFields && <th>Warranty</th>}
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {products.length === 0 ? (
+                {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan="7" style={{ textAlign: "center", padding: "30px", color: "#999" }}>
-                      No products yet. Click "Add Product" to create one.
+                    <td colSpan={settings?.enableWarrantyFields ? 8 : 7} style={{ textAlign: "center", padding: "30px", color: "#999" }}>
+                      {products.length === 0 ? 'No products yet. Click "Add Product" to create one.' : "No products match your search."}
                     </td>
                   </tr>
                 ) : (
-                  products.map(product => (
+                  filteredProducts.map(product => (
                     <tr key={product._id || product.id}>
-                      <td style={{ fontWeight: 600 }}>{product.name}</td>
-                      <td>{product.sku}</td>
+                      <td style={{ fontWeight: 600 }}>
+                        {product.name}
+                        {settings?.enableWarrantyFields && product.serialNumber && (
+                          <div style={{ fontSize: 11, color: "#777" }}>S/N: {product.serialNumber}</div>
+                        )}
+                      </td>
+                      <td>{product.sku || "—"}</td>
                       <td>{product.category}</td>
                       <td>{parseFloat(product.price).toFixed(2)}</td>
-                      <td style={{ fontWeight: 600, color: product.stock < 10 ? "#c00026" : "#2a7d4f" }}>
+                      <td style={{ fontWeight: 600, color: product.stock < 10 ? "#2563eb" : "#2a7d4f" }}>
                         {product.stock || 0}
                       </td>
-                      <td>{product.vat || 5}%</td>
+                      <td>{product.vatApplicable !== false ? `${product.vat ?? 5}%` : "Exempt"}</td>
+                      {settings?.enableWarrantyFields && (
+                        <td>{product.warrantyMonths > 0 ? `${product.warrantyMonths} mo` : "—"}</td>
+                      )}
                       <td>
                         <div className="action-buttons">
-                          <button 
+                          <button
                             className="action-btn edit-btn"
                             onClick={() => handleEdit(product)}
                             title="Edit product">
                             <Edit2 size={16} />
                           </button>
-                          <button 
+                          <button
                             className="action-btn delete-btn"
                             onClick={() => setDeleteConfirm(product._id || product.id)}
                             title="Delete product">
@@ -212,7 +299,6 @@ const ProductManagement = () => {
         </div>
       </div>
 
-      {/* Add/Edit Modal */}
       {showModal && (
         <div className="modal-overlay" onClick={() => !loading && setShowModal(false)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
@@ -230,34 +316,8 @@ const ProductManagement = () => {
                   id="name"
                   type="text"
                   name="name"
-                  placeholder="e.g., Laptop, Keyboard"
+                  placeholder="e.g., Wireless Mouse, Coffee Beans"
                   value={formData.name}
-                  onChange={handleInputChange}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="sku">SKU *</label>
-                <input
-                  id="sku"
-                  type="text"
-                  name="sku"
-                  placeholder="e.g., LAP-001"
-                  value={formData.sku}
-                  onChange={handleInputChange}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="category">Category *</label>
-                <input
-                  id="category"
-                  type="text"
-                  name="category"
-                  placeholder="e.g., Electronics"
-                  value={formData.category}
                   onChange={handleInputChange}
                   required
                 />
@@ -265,7 +325,33 @@ const ProductManagement = () => {
 
               <div className="form-row">
                 <div className="form-group">
-                  <label htmlFor="price">Price (AED) *</label>
+                  <label htmlFor="sku">SKU / Barcode</label>
+                  <input
+                    id="sku"
+                    type="text"
+                    name="sku"
+                    placeholder="e.g., SKU-001"
+                    value={formData.sku}
+                    onChange={handleInputChange}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="category">Category</label>
+                  <input
+                    id="category"
+                    type="text"
+                    name="category"
+                    placeholder="e.g., Electronics"
+                    value={formData.category}
+                    onChange={handleInputChange}
+                  />
+                </div>
+              </div>
+
+              <div className="form-row">
+                <div className="form-group">
+                  <label htmlFor="price">Price ({currency}) *</label>
                   <input
                     id="price"
                     type="number"
@@ -295,21 +381,61 @@ const ProductManagement = () => {
               </div>
 
               <div className="form-row">
-                <div className="form-group" style={{ gridColumn: "1" }}>
-                  <label htmlFor="vat">VAT (%)</label>
+                <div className="form-group">
+                  <label htmlFor="vat">{taxLabel} (%)</label>
                   <input
                     id="vat"
                     type="number"
                     name="vat"
-                    placeholder="5"
+                    placeholder={defaultTax}
                     step="0.1"
                     min="0"
                     max="100"
                     value={formData.vat}
                     onChange={handleInputChange}
+                    disabled={!formData.vatApplicable}
                   />
                 </div>
+
+                <div className="form-group" style={{ justifyContent: "flex-end" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", marginTop: 22 }}>
+                    <input
+                      type="checkbox"
+                      name="vatApplicable"
+                      checked={Boolean(formData.vatApplicable)}
+                      onChange={handleInputChange}
+                    />
+                    <span>{taxLabel} Applicable</span>
+                  </label>
+                </div>
               </div>
+
+              {settings?.enableWarrantyFields && (
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="serialNumber">Serial Number</label>
+                    <input
+                      id="serialNumber"
+                      type="text"
+                      name="serialNumber"
+                      placeholder="Optional"
+                      value={formData.serialNumber}
+                      onChange={handleInputChange}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="warrantyMonths">Warranty (Months)</label>
+                    <input
+                      id="warrantyMonths"
+                      type="number"
+                      name="warrantyMonths"
+                      min="0"
+                      value={formData.warrantyMonths}
+                      onChange={handleInputChange}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="modal-actions">
                 <button
@@ -331,7 +457,6 @@ const ProductManagement = () => {
         </div>
       )}
 
-      {/* Delete Confirmation */}
       {deleteConfirm && (
         <div className="modal-overlay" onClick={() => setDeleteConfirm(null)}>
           <div className="modal confirm-modal" onClick={e => e.stopPropagation()}>

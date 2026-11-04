@@ -4,9 +4,9 @@
 
 /* Admin badge */
 .da-badge {
-  background: linear-gradient(135deg,#fff0f2,#fce4ec);
-  color: #c00026;
-  border: 1px solid #f5c0c8;
+  background: linear-gradient(135deg,#eff6ff,#eff6ff);
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
   font-size: 12.5px;
   font-weight: 700;
   padding: 8px 16px;
@@ -34,7 +34,7 @@
 }
 .da-stat-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 6px 24px rgba(192,0,38,0.1);
+  box-shadow: 0 6px 24px rgba(37,99,235,0.1);
 }
 
 .da-stat-icon {
@@ -138,7 +138,7 @@
 }
 .da-leg-val em {
   font-style: normal;
-  color: #c00026;
+  color: #2563eb;
   font-weight: 600;
 }
 
@@ -191,7 +191,7 @@
 
 .bar-value {
   font-size: 10px;
-  color: #c00026;
+  color: #2563eb;
   font-weight: 700;
 }
 
@@ -200,10 +200,10 @@
   font-size: 12px;
   color: #888;
   text-align: center;
-  border-top: 1px solid #f0dfe4;
+  border-top: 1px solid #e2e8f0;
   padding-top: 10px;
 }
-.da-bar-total strong { color: #c00026; }
+.da-bar-total strong { color: #2563eb; }
 
 /* Table header */
 .da-table-header {
@@ -214,8 +214,8 @@
 
 .da-inv-count {
   font-size: 12px;
-  background: #fce4ec;
-  color: #c00026;
+  background: #eff6ff;
+  color: #2563eb;
   padding: 3px 10px;
   border-radius: 20px;
   font-weight: 600;
