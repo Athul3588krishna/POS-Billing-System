@@ -1,11 +1,17 @@
 import React, { useState } from "react";
+import { Store, Crown, User, Zap, Receipt, BarChart3 } from "lucide-react";
+import { useSettings } from "../context/SettingsContext";
 import "./login.css";
 
 const Login = ({ onLogin }) => {
+  const { settings } = useSettings();
   const [userRole, setUserRole]            = useState("owner");
   const [username, setUsername]           = useState("");
   const [password, setPassword]           = useState("");
   const [showPassword, setShowPassword]   = useState(false);
+  const [rememberMe, setRememberMe]       = useState(false);
+  const [otpRequired, setOtpRequired]     = useState(false);
+  const [otpCode, setOtpCode]             = useState("");
   const [isLoading, setIsLoading]         = useState(false);
   const [errorMsg, setErrorMsg]           = useState("");
 
@@ -13,15 +19,24 @@ const Login = ({ onLogin }) => {
     e.preventDefault();
     setIsLoading(true);
     setErrorMsg("");
-    
-    // Map simple username 'owner'/'staff' to the expected emails, or just use as email
+
     let email = username.trim().toLowerCase();
     if (userRole === "owner" && email === "owner") email = "owner@pos.com";
     if (userRole === "staff" && email === "staff") email = "staff@pos.com";
 
     try {
       if (onLogin) {
-        await onLogin({ email, password });
+        const res = await onLogin({
+          email,
+          password,
+          role: userRole,
+          rememberMe,
+          ...(otpRequired ? { otp: otpCode.trim() } : {})
+        });
+        if (res?.requiresOtp) {
+          setOtpRequired(true);
+          setOtpCode("");
+        }
       }
     } catch (err) {
       setErrorMsg(err.message || "Invalid username or password");
@@ -42,15 +57,19 @@ const Login = ({ onLogin }) => {
         <div className="branding">
           <div className="logo-ring">
             <div className="logo-circle">
-              <img src="/logo.png" alt="POS Logo" />
+              {settings?.logoDataUrl ? (
+                <img src={settings.logoDataUrl} alt="POS Logo" />
+              ) : (
+                <Store size={38} color="#2563eb" />
+              )}
             </div>
           </div>
-          <h1 className="brand-title">POS Billing System</h1>
-          <p className="brand-sub">Professional Invoice Management</p>
+          <h1 className="brand-title">{settings?.shopName || "POS Billing System"}</h1>
+          <p className="brand-sub">{settings?.shopTagline || "Professional Invoice Management"}</p>
           <div className="brand-badges">
-            <span className="badge">⚡ Fast Billing</span>
-            <span className="badge">🧾 Tax Invoices</span>
-            <span className="badge">📊 Reports</span>
+            <span className="badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Zap size={13} /> Fast Billing</span>
+            <span className="badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Receipt size={13} /> Tax Invoices</span>
+            <span className="badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><BarChart3 size={13} /> Reports</span>
           </div>
         </div>
 
@@ -85,7 +104,7 @@ const Login = ({ onLogin }) => {
                 setErrorMsg("");
               }}
             >
-              <span className="role-icon">👑</span>
+              <span className="role-icon" style={{ display: "inline-flex", alignItems: "center" }}><Crown size={15} /></span>
               Owner
             </button>
             <button
@@ -98,7 +117,7 @@ const Login = ({ onLogin }) => {
                 setErrorMsg("");
               }}
             >
-              <span className="role-icon">👤</span>
+              <span className="role-icon" style={{ display: "inline-flex", alignItems: "center" }}><User size={15} /></span>
               Staff
             </button>
           </div>
@@ -114,64 +133,104 @@ const Login = ({ onLogin }) => {
           )}
 
           <form onSubmit={handleLogin} className="login-form" noValidate>
+            {!otpRequired ? (
+              <>
+                <div className="form-group">
+                  <label htmlFor="username">Username or Email</label>
+                  <div className="input-wrapper">
+                    <input id="username" type="text"
+                      placeholder={userRole === "owner" ? "Enter 'owner'" : "Enter 'staff'"}
+                      value={username} onChange={(e) => setUsername(e.target.value)}
+                      autoComplete="username" required />
+                  </div>
+                </div>
 
-            <div className="form-group">
-              <label htmlFor="username">Username or Email</label>
-              <div className="input-wrapper">
-                <input id="username" type="text" 
-                  placeholder={userRole === "owner" ? "Enter 'owner'" : "Enter 'staff'"}
-                  value={username} onChange={(e) => setUsername(e.target.value)}
-                  autoComplete="username" required />
-              </div>
-            </div>
+                <div className="form-group">
+                  <label htmlFor="password">Password</label>
+                  <div className="input-wrapper">
+                    <input id="password" type={showPassword ? "text" : "password"}
+                      placeholder="Enter your password"
+                      value={password} onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="current-password" required />
+                    <button type="button" className="eye-btn"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}>
+                      {showPassword ? (
+                        <svg viewBox="0 0 24 24" fill="none">
+                          <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"
+                            stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                          <line x1="1" y1="1" x2="23" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" fill="none">
+                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                            stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                          <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="2"/>
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-            <div className="form-group">
-              <label htmlFor="password">Password</label>
-              <div className="input-wrapper">
-                <input id="password" type={showPassword ? "text" : "password"}
-                  placeholder="Enter your password"
-                  value={password} onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password" required />
-                <button type="button" className="eye-btn"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}>
-                  {showPassword ? (
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"
-                        stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                      <line x1="1" y1="1" x2="23" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                        stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="2"/>
-                    </svg>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="form-options">
-              <label className="remember-me">
-                <input type="checkbox" />
-                <span>Remember me</span>
-              </label>
-              <a href="#" className="forgot-link">Forgot password?</a>
-            </div>
+                <div className="form-options">
+                  <label className="remember-me">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                    />
+                    <span>Remember me</span>
+                  </label>
+                  <a href="#" className="forgot-link">Forgot password?</a>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="form-group">
+                  <label htmlFor="otp">Owner Authenticator OTP (6 digits)</label>
+                  <div className="input-wrapper">
+                    <input
+                      id="otp"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="Enter 6-digit code from Authenticator app"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                      autoFocus
+                      required
+                    />
+                  </div>
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className="forgot-link"
+                    style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }}
+                    onClick={() => {
+                      setOtpRequired(false);
+                      setOtpCode("");
+                      setErrorMsg("");
+                    }}
+                  >
+                    Back to password login
+                  </button>
+                </div>
+              </>
+            )}
 
             <button type="submit"
               className={`login-btn ${isLoading ? "loading" : ""}`}
               disabled={isLoading}>
               {isLoading ? (
-                <><span className="spinner" /> Signing in...</>
+                <><span className="spinner" /> {otpRequired ? "Verifying OTP..." : "Signing in..."}</>
               ) : (
                 <>
                   <svg viewBox="0 0 24 24" fill="none" className="btn-icon">
                     <path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"
                       stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
-                  Sign In
+                  {otpRequired ? "Verify & Sign In" : "Sign In"}
                 </>
               )}
             </button>
