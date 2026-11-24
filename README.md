@@ -25,7 +25,7 @@ An offline-first, configurable **Point of Sale (POS) & Tax Invoice Desktop Appli
 
 ## Key Features
 - **Offline Desktop Architecture**: Built on Electron with an embedded SQLite database (`node:sqlite`) and secure `contextBridge` IPC.
-- **Role-Based Access Control (RBAC)**: Separate **Owner** and **Staff** workflows with salted `scrypt` password hashing, "Remember Me" persistence, and optional **Owner Authenticator OTP (RFC 6238 TOTP)**.
+- **Role-Based Access Control (RBAC)**: Separate **Owner** and **Staff** workflows with salted `scrypt` password hashing, "Remember Me" persistence, and optional **Owner Login OTP (2FA) via Google Authenticator** (offline RFC 6238 TOTP with QR code setup).
 - **Configurable Shop Profile**: Customize shop name, tagline, logo, address, country-based currency & tax presets (AED/VAT, INR/GST, USD, GBP, EUR, SAR, etc.), and toggleable B2B/warranty modules.
 - **Fast POS Billing**:
   - USB Barcode / SKU quick-scan auto-add
@@ -62,7 +62,7 @@ npm run electron:build
 
 ## Default Demo Credentials
 *(Created automatically on first launch — change passwords in **Shop Settings** before production use)*
-- **Owner:** `owner@pos.com` (or `owner`) / `owner123`
+- **Owner:** `owner@pos.com` (or `owner`) / `owner123` *(supports optional **Google Authenticator** 6-digit OTP 2FA in Shop Settings)*
 - **Staff:** `staff@pos.com` (or `staff`) / `staff123`
 
 ---
